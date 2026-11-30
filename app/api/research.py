@@ -8,30 +8,45 @@ from app.services.agent import ResearchAgent#Imports the AI agent class Research
 from app.repositories.research_repository import ResearchRepository#imports the data-access class.To separate raw database queries (saving/fetching research) from business logic. 
 from app.tools.document_search import DocumentSearchError#Imports a custom exception for document search failures.To handle errors if internal document retrieval breaks during a query.
 from app.tools.web_search import WebSearchError #Imports a custom exception for web search failures.To handle errors if external web scraping/searching fails during a query.
-from sqlalchemy import text#imports SQLAlchemy's text() wrapper for raw SQL strings.Used in the commented-out test route at the bottom to safely execute a raw SELECT 1 query
+from sqlalchemy import text #imports SQLAlchemy's text() wrapper for raw SQL strings.Used in the commented-out test route at the bottom to safely execute a raw SELECT 1 query
 
-router = APIRouter()
-@router.get("/health")
-async def research_health():
-   return {"status": "ok"}
+router = APIRouter()#Creates a new FastAPI router instance.Why:Allows these endpoints to be defined in a modular file and later attached to the main FastAPI app (likely with a prefix like /research).
+@router.get("/health")# A decorator registering the function below to handle HTTP GET requests at /health. Why:Exposes a standard endpoint for uptime monitors or load balancers to verify the service is running.
+async def research_health():#Defines an asynchronous handler function for the health route. Why:async allows FastAPI to handle this lightweight check concurrently without blocking other traffic.
 
-@router.post("",response_model=ResearchResponse)
-async def create_research(request:ResearchRequest, db:AsyncSession=Depends(get_db),):
-   repository= ResearchRepository(db)
-   agent = ResearchAgent()
-   service=ResearchService(agent=agent,repository=repository,)
-   try:
-      result = await service.research(request.question)
-   except RateLimitError:
+   return {"status": "ok"}#Returns a JSON dictionary indicating healthy status. Why:Gives monitoring tools a predictable 200 OK response body to confirm the API is alive.
+
+@router.post("",response_model=ResearchResponse)#Registers an HTTP POST route at the router's root path ("") and enforces ResearchResponse as the output format.
+#Why: POST is used because the client is sending data to create a new research record; response_model guarantees the returned data matches the expected schema.
+async def create_research(request:ResearchRequest, db:AsyncSession=Depends(get_db),):# Defines the endpoint function, expecting a validated ResearchRequest JSON body and injecting an AsyncSession via Depends(get_db).
+#Why: Automatically validates that the user sent a properly formatted question and supplies an active database session.
+   repository= ResearchRepository(db)#Instantiates the repository, passing in the active database session.Why: Gives the repository layer database access so it can save the research results.
+   agent = ResearchAgent()#Instantiates the ResearchAgent.Why: Prepares the AI agent that will perform the actual information gathering and synthesis.
+   service=ResearchService(agent=agent,repository=repository,)#Instantiates ResearchService by injecting both the agent and repository into it.
+#Why: Follows dependency injection principles, wiring together the AI logic and database persistence into one orchestrator.
+
+   try:#Starts a try block to monitor the upcoming code for exceptions.Why: External API calls (OpenAI, web search) can fail unpredictably, so errors must be intercepted.
+      result = await service.research(request.question)# Calls the asynchronous research() method with the user's question and waits (await) for it to finish.
+#Why: Executes the core research task while freeing up the server thread to handle other users while waiting on network/AI responses.
+   except RateLimitError:#Catches OpenAI's RateLimitError if thrown during service.research().Why:Specifically isolates OpenAI quota/rate-limit issues from generic server crashes.
+
     raise HTTPException(
         status_code=429,
-        detail="OpenAI API quota exhausted. Please check API billing.")
-   except(WebSearchError, DocumentSearchError):
-      raise HTTPException(status_code=503,detail="Research service temporarily unavailable")
-   return ResearchResponse(id=result.id,question=result.question, answer=result.answer, status=result.status)
+        detail="OpenAI API quota exhausted. Please check API billing.")#Raises a FastAPI HTTPException with status code 429 (Too Many Requests) and a clear message.
+#Why: Translates an internal backend exception into a standard HTTP client error explaining why the request couldn't be fulfilled.
+
+   except(WebSearchError, DocumentSearchError):#Catches either a WebSearchError or a DocumentSearchError.Why: Groups both tool-level search failures together since they share the same fallback behavior.
+
+      raise HTTPException(status_code=503,detail="Research service temporarily unavailable")#Raises an HTTPException with status code 503 (Service Unavailable).
+#Why: Informs the client that a downstream dependency (search tool) is temporarily down without exposing sensitive internal stack traces.
+
+   return ResearchResponse(id=result.id,question=result.question, answer=result.answer, status=result.status)#Constructs and returns a ResearchResponse object populated with fields from result.
+#Why: Sends the structured research output (ID, question, AI answer, and status) back to the client as JSON.
 
 """ @router.get("/test-db")
-async def test_db(db:AsyncSession = Depends(get_db)):
+async def test_db(db:AsyncSession = Depends(get_db)):#runs SELECT 1 against the database and returns {"database": "connected", "rs.iresult": result.scalar()}.
+#Why: It was used during local development to verify that the async database connection worked
+
    result = await db.execute(text("SELECT 1"))
    return {"database":"connected", "r8.iesult": result.scalar(),} """
 @router.get("/test-repository/{research_id}")
