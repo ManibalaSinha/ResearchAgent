@@ -569,6 +569,17 @@ Contributions and suggestions are welcome.
 5. Run the test suite.
 6. Submit a pull request.
 
+## Application execution flow
+Uvicorn starts: Loads app.main:app.
+main.py: Creates the FastAPI application and registers API routes.
+core/config.py: Loads application settings and environment variables.
+database/connection.py: Provides database connectivity.
+API endpoints: Handles incoming requests such as / and /health.
+Services: Executes application business logic.
+Agents and AI services: Coordinate research operations and OpenAI integration when invoked.
+Database layer: Uses SQLAlchemy and ChromaDB when required.
+API response: Returns the result to the client.
+
 ## License
 
 Please refer to the repository's LICENSE file for licensing information.
